@@ -12,6 +12,9 @@ class QR_Project_Call_Transactions {
 
         // AJAX endpoint for updating call transaction (IVR webhook or admin)
         add_action( 'wp_ajax_qr_update_call_transaction', array( $this, 'ajax_update_call_transaction' ) );
+
+        // Admin CSV export handler for filtered call logs
+        add_action( 'admin_post_qr_export_call_logs_csv', array( $this, 'handle_export_csv' ) );
     }
 
     /**
@@ -327,38 +330,104 @@ class QR_Project_Call_Transactions {
     }
 
     /**
-     * Retrieve call transactions with search, filter, and pagination
+     * Build shared SQL WHERE clause and prepared parameters for call log queries.
+     *
+     * @param string|array $search_or_filters Search string or associative array of filters.
+     * @param string       $status            Optional status filter when first arg is a string.
+     * @return array{where_sql: string, params: array}
      */
-    public static function get_transactions( $search = '', $status = '', $limit = 25, $offset = 0 ) {
+    private static function build_where_clause( $search_or_filters = '', $status = '' ) {
         global $wpdb;
-        $table_name = $wpdb->prefix . 'call_transactions';
+
+        if ( is_array( $search_or_filters ) ) {
+            $filters = $search_or_filters;
+        } else {
+            $filters = array(
+                'search' => (string) $search_or_filters,
+                'status' => (string) $status,
+            );
+        }
 
         $where  = array( '1=1' );
         $params = array();
 
-        if ( ! empty( $search ) ) {
-            $like = '%' . $wpdb->esc_like( $search ) . '%';
-            $where[] = '(transaction_id LIKE %s OR qr_code LIKE %s OR qr_owner_number LIKE %s OR extension LIKE %s OR pilot_number LIKE %s OR calling_party_number LIKE %s)';
-            $params[] = $like;
-            $params[] = $like;
-            $params[] = $like;
-            $params[] = $like;
-            $params[] = $like;
-            $params[] = $like;
+        $search = isset( $filters['search'] ) ? trim( (string) $filters['search'] ) : '';
+        if ( $search !== '' ) {
+            $like     = '%' . $wpdb->esc_like( $search ) . '%';
+            $where[]  = '(transaction_id LIKE %s OR qr_code LIKE %s OR qr_owner_number LIKE %s OR extension LIKE %s OR pilot_number LIKE %s OR calling_party_number LIKE %s)';
+            $params   = array_merge( $params, array( $like, $like, $like, $like, $like, $like ) );
         }
 
-        if ( ! empty( $status ) && $status !== 'all' ) {
+        $status_val = isset( $filters['status'] ) ? trim( (string) $filters['status'] ) : '';
+        if ( $status_val !== '' && $status_val !== 'all' ) {
             $where[]  = 'status = %s';
-            $params[] = sanitize_text_field( $status );
+            $params[] = sanitize_text_field( $status_val );
         }
 
+        $date_from = isset( $filters['date_from'] ) ? trim( (string) $filters['date_from'] ) : '';
+        if ( $date_from !== '' && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date_from ) ) {
+            $where[]  = 'DATE(created_at) >= %s';
+            $params[] = $date_from;
+        }
+
+        $date_to = isset( $filters['date_to'] ) ? trim( (string) $filters['date_to'] ) : '';
+        if ( $date_to !== '' && preg_match( '/^\d{4}-\d{2}-\d{2}$/', $date_to ) ) {
+            $where[]  = 'DATE(created_at) <= %s';
+            $params[] = $date_to;
+        }
+
+        $contact_type = isset( $filters['contact_type'] ) ? trim( (string) $filters['contact_type'] ) : '';
+        if ( in_array( $contact_type, array( 'primary', 'alternate' ), true ) ) {
+            $where[]  = 'contact_type = %s';
+            $params[] = $contact_type;
+        }
+
+        $pilot_number = isset( $filters['pilot_number'] ) ? trim( (string) $filters['pilot_number'] ) : '';
+        if ( $pilot_number !== '' && $pilot_number !== 'all' ) {
+            $where[]  = 'pilot_number = %s';
+            $params[] = sanitize_text_field( $pilot_number );
+        }
+
+        $duration_filter = isset( $filters['duration_filter'] ) ? trim( (string) $filters['duration_filter'] ) : '';
+        if ( $duration_filter === 'connected' ) {
+            $where[] = 'call_duration > 0';
+        } elseif ( $duration_filter === 'zero' ) {
+            $where[] = 'call_duration = 0';
+        }
+
+        return array(
+            'where_sql' => implode( ' AND ', $where ),
+            'params'    => $params,
+        );
+    }
+
+    /**
+     * Retrieve distinct pilot numbers present in call transactions for filter dropdowns.
+     */
+    public static function get_distinct_pilot_numbers() {
+        global $wpdb;
+        $table_name = $wpdb->prefix . 'call_transactions';
+        return $wpdb->get_col( "SELECT DISTINCT pilot_number FROM {$table_name} WHERE pilot_number <> '' ORDER BY pilot_number ASC" );
+    }
+
+    /**
+     * Retrieve call transactions with search, filters, and optional pagination (limit <= 0 returns all).
+     */
+    public static function get_transactions( $search_or_filters = '', $status = '', $limit = 25, $offset = 0 ) {
+        global $wpdb;
+        $table_name = $wpdb->prefix . 'call_transactions';
+
+        $built  = self::build_where_clause( $search_or_filters, $status );
         $limit  = intval( $limit );
-        $offset = intval( $offset );
+        $offset = max( 0, intval( $offset ) );
 
-        $sql = "SELECT * FROM {$table_name} WHERE " . implode( ' AND ', $where ) . " ORDER BY id DESC LIMIT {$offset}, {$limit}";
+        $sql = "SELECT * FROM {$table_name} WHERE {$built['where_sql']} ORDER BY id DESC";
+        if ( $limit > 0 ) {
+            $sql .= " LIMIT {$offset}, {$limit}";
+        }
 
-        if ( ! empty( $params ) ) {
-            return $wpdb->get_results( $wpdb->prepare( $sql, $params ) );
+        if ( ! empty( $built['params'] ) ) {
+            return $wpdb->get_results( $wpdb->prepare( $sql, $built['params'] ) );
         }
 
         return $wpdb->get_results( $sql );
@@ -367,36 +436,99 @@ class QR_Project_Call_Transactions {
     /**
      * Count total call transactions for pagination
      */
-    public static function get_total_count( $search = '', $status = '' ) {
+    public static function get_total_count( $search_or_filters = '', $status = '' ) {
         global $wpdb;
         $table_name = $wpdb->prefix . 'call_transactions';
 
-        $where  = array( '1=1' );
-        $params = array();
+        $built = self::build_where_clause( $search_or_filters, $status );
+        $sql   = "SELECT COUNT(*) FROM {$table_name} WHERE {$built['where_sql']}";
 
-        if ( ! empty( $search ) ) {
-            $like = '%' . $wpdb->esc_like( $search ) . '%';
-            $where[] = '(transaction_id LIKE %s OR qr_code LIKE %s OR qr_owner_number LIKE %s OR extension LIKE %s OR pilot_number LIKE %s OR calling_party_number LIKE %s)';
-            $params[] = $like;
-            $params[] = $like;
-            $params[] = $like;
-            $params[] = $like;
-            $params[] = $like;
-            $params[] = $like;
-        }
-
-        if ( ! empty( $status ) && $status !== 'all' ) {
-            $where[]  = 'status = %s';
-            $params[] = sanitize_text_field( $status );
-        }
-
-        $sql = "SELECT COUNT(*) FROM {$table_name} WHERE " . implode( ' AND ', $where );
-
-        if ( ! empty( $params ) ) {
-            return (int) $wpdb->get_var( $wpdb->prepare( $sql, $params ) );
+        if ( ! empty( $built['params'] ) ) {
+            return (int) $wpdb->get_var( $wpdb->prepare( $sql, $built['params'] ) );
         }
 
         return (int) $wpdb->get_var( $sql );
+    }
+
+    /**
+     * Stream an array of call transaction rows as a UTF-8 CSV download.
+     *
+     * @param array  $rows     Array of wp_call_transactions row objects.
+     * @param string $filename Download filename.
+     */
+    public static function stream_csv_rows( $rows, $filename = '' ) {
+        if ( empty( $filename ) ) {
+            $filename = 'qr-call-logs-' . gmdate( 'Y-m-d-His' ) . '.csv';
+        }
+
+        nocache_headers();
+        header( 'Content-Type: text/csv; charset=utf-8' );
+        header( 'Content-Disposition: attachment; filename="' . $filename . '"' );
+
+        $output = fopen( 'php://output', 'w' );
+        // UTF-8 BOM so Excel opens international characters and formatting cleanly
+        fwrite( $output, "\xEF\xBB\xBF" );
+
+        fputcsv( $output, array(
+            'Transaction ID',
+            'Created At',
+            'Updated At',
+            'QR Code',
+            'Owner Number',
+            'Contact Type',
+            'Extension',
+            'Pilot Number',
+            'Dial String',
+            'Calling Party Number',
+            'Status',
+            'Call Duration (Seconds)',
+        ) );
+
+        if ( ! empty( $rows ) ) {
+            foreach ( $rows as $row ) {
+                fputcsv( $output, array(
+                    $row->transaction_id,
+                    $row->created_at,
+                    $row->updated_at,
+                    $row->qr_code,
+                    $row->qr_owner_number,
+                    $row->contact_type,
+                    $row->extension,
+                    $row->pilot_number,
+                    $row->pilot_number . ',' . $row->extension,
+                    ! empty( $row->calling_party_number ) ? $row->calling_party_number : '',
+                    $row->status,
+                    intval( $row->call_duration ),
+                ) );
+            }
+        }
+
+        fclose( $output );
+        exit;
+    }
+
+    /**
+     * Stream filtered call logs as a UTF-8 CSV download for WordPress admins.
+     */
+    public function handle_export_csv() {
+        if ( ! current_user_can( 'manage_options' ) ) {
+            wp_die( esc_html__( 'Unauthorized access.', 'qr-project' ), 403 );
+        }
+
+        check_admin_referer( 'qr_export_call_logs_csv', 'export_nonce' );
+
+        $filters = array(
+            'search'          => isset( $_GET['s'] ) ? sanitize_text_field( wp_unslash( $_GET['s'] ) ) : '',
+            'status'          => isset( $_GET['status_filter'] ) ? sanitize_text_field( wp_unslash( $_GET['status_filter'] ) ) : '',
+            'date_from'       => isset( $_GET['date_from'] ) ? sanitize_text_field( wp_unslash( $_GET['date_from'] ) ) : '',
+            'date_to'         => isset( $_GET['date_to'] ) ? sanitize_text_field( wp_unslash( $_GET['date_to'] ) ) : '',
+            'contact_type'    => isset( $_GET['contact_type'] ) ? sanitize_text_field( wp_unslash( $_GET['contact_type'] ) ) : '',
+            'pilot_number'    => isset( $_GET['pilot_number'] ) ? sanitize_text_field( wp_unslash( $_GET['pilot_number'] ) ) : '',
+            'duration_filter' => isset( $_GET['duration_filter'] ) ? sanitize_text_field( wp_unslash( $_GET['duration_filter'] ) ) : '',
+        );
+
+        $rows = self::get_transactions( $filters, '', 0, 0 );
+        self::stream_csv_rows( $rows );
     }
 
     /**

@@ -3,17 +3,52 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
-$search = isset( $_GET['s'] ) ? sanitize_text_field( trim( $_GET['s'] ) ) : '';
-$status = isset( $_GET['status_filter'] ) ? sanitize_text_field( trim( $_GET['status_filter'] ) ) : '';
+$search          = isset( $_GET['s'] ) ? sanitize_text_field( trim( wp_unslash( $_GET['s'] ) ) ) : '';
+$status          = isset( $_GET['status_filter'] ) ? sanitize_text_field( trim( wp_unslash( $_GET['status_filter'] ) ) ) : '';
+$date_from       = isset( $_GET['date_from'] ) ? sanitize_text_field( trim( wp_unslash( $_GET['date_from'] ) ) ) : '';
+$date_to         = isset( $_GET['date_to'] ) ? sanitize_text_field( trim( wp_unslash( $_GET['date_to'] ) ) ) : '';
+$contact_type    = isset( $_GET['contact_type'] ) ? sanitize_text_field( trim( wp_unslash( $_GET['contact_type'] ) ) ) : '';
+$pilot_number    = isset( $_GET['pilot_number'] ) ? sanitize_text_field( trim( wp_unslash( $_GET['pilot_number'] ) ) ) : '';
+$duration_filter = isset( $_GET['duration_filter'] ) ? sanitize_text_field( trim( wp_unslash( $_GET['duration_filter'] ) ) ) : '';
+
+$active_filters = array(
+    'search'          => $search,
+    'status'          => $status,
+    'date_from'       => $date_from,
+    'date_to'         => $date_to,
+    'contact_type'    => $contact_type,
+    'pilot_number'    => $pilot_number,
+    'duration_filter' => $duration_filter,
+);
+$has_active_filters = ( $search !== '' || ( $status !== '' && $status !== 'all' ) || $date_from !== '' || $date_to !== '' || $contact_type !== '' || ( $pilot_number !== '' && $pilot_number !== 'all' ) || $duration_filter !== '' );
 
 $per_page     = 25;
 $current_page = isset( $_GET['paged'] ) ? max( 1, intval( $_GET['paged'] ) ) : 1;
 $offset       = ( $current_page - 1 ) * $per_page;
 
-$kpis         = QR_Project_Call_Transactions::get_kpi_stats();
-$total_items  = QR_Project_Call_Transactions::get_total_count( $search, $status );
-$transactions = QR_Project_Call_Transactions::get_transactions( $search, $status, $per_page, $offset );
-$total_pages  = ceil( $total_items / $per_page );
+$kpis          = QR_Project_Call_Transactions::get_kpi_stats();
+$total_items   = QR_Project_Call_Transactions::get_total_count( $active_filters );
+$transactions  = QR_Project_Call_Transactions::get_transactions( $active_filters, '', $per_page, $offset );
+$total_pages   = ceil( $total_items / $per_page );
+$pilot_options = QR_Project_Call_Transactions::get_distinct_pilot_numbers();
+
+$export_url = wp_nonce_url(
+    add_query_arg(
+        array(
+            'action'          => 'qr_export_call_logs_csv',
+            's'               => $search,
+            'status_filter'   => $status,
+            'date_from'       => $date_from,
+            'date_to'         => $date_to,
+            'contact_type'    => $contact_type,
+            'pilot_number'    => $pilot_number,
+            'duration_filter' => $duration_filter,
+        ),
+        admin_url( 'admin-post.php' )
+    ),
+    'qr_export_call_logs_csv',
+    'export_nonce'
+);
 
 $default_pilot = QR_Project_Pilot_Numbers::get_default_pilot_number();
 $api_token     = QR_Project_Telephony_API::get_api_token();
@@ -152,11 +187,11 @@ $api_token     = QR_Project_Telephony_API::get_api_token();
     </div>
 
     <!-- Filter & Search Bar -->
-    <div class="tablenav top" style="margin-bottom:15px;">
+    <div class="tablenav top" style="margin-bottom:15px; background:#fff; padding:12px 15px; border:1px solid #e2e8f0; border-radius:8px;">
         <form method="get" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>" style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
             <input type="hidden" name="page" value="qr-project-call-logs">
 
-            <input type="search" name="s" value="<?php echo esc_attr( $search ); ?>" placeholder="Search Transaction ID, QR, Ext, Number..." style="min-width:280px; height:36px;">
+            <input type="search" name="s" value="<?php echo esc_attr( $search ); ?>" placeholder="Search Transaction ID, QR, Ext, Number..." style="min-width:240px; height:36px;">
 
             <select name="status_filter" style="height:36px;">
                 <option value="all" <?php selected( $status, '' ); ?>><?php _e( 'All Statuses', 'qr-project' ); ?></option>
@@ -164,12 +199,40 @@ $api_token     = QR_Project_Telephony_API::get_api_token();
                 <option value="ringing" <?php selected( $status, 'ringing' ); ?>><?php _e( 'Ringing', 'qr-project' ); ?></option>
                 <option value="connected" <?php selected( $status, 'connected' ); ?>><?php _e( 'Connected', 'qr-project' ); ?></option>
                 <option value="completed" <?php selected( $status, 'completed' ); ?>><?php _e( 'Completed', 'qr-project' ); ?></option>
+                <option value="busy" <?php selected( $status, 'busy' ); ?>><?php _e( 'Busy', 'qr-project' ); ?></option>
+                <option value="no-answer" <?php selected( $status, 'no-answer' ); ?>><?php _e( 'No Answer', 'qr-project' ); ?></option>
                 <option value="failed" <?php selected( $status, 'failed' ); ?>><?php _e( 'Failed / Cancelled', 'qr-project' ); ?></option>
+            </select>
+
+            <input type="date" name="date_from" value="<?php echo esc_attr( $date_from ); ?>" title="<?php esc_attr_e( 'From Date', 'qr-project' ); ?>" style="height:36px;">
+            <input type="date" name="date_to" value="<?php echo esc_attr( $date_to ); ?>" title="<?php esc_attr_e( 'To Date', 'qr-project' ); ?>" style="height:36px;">
+
+            <select name="contact_type" style="height:36px;">
+                <option value="" <?php selected( $contact_type, '' ); ?>><?php _e( 'All Contacts', 'qr-project' ); ?></option>
+                <option value="primary" <?php selected( $contact_type, 'primary' ); ?>><?php _e( 'Primary Contact', 'qr-project' ); ?></option>
+                <option value="alternate" <?php selected( $contact_type, 'alternate' ); ?>><?php _e( 'Alternate Contact', 'qr-project' ); ?></option>
+            </select>
+
+            <select name="pilot_number" style="height:36px;">
+                <option value="all" <?php selected( $pilot_number, '' ); ?>><?php _e( 'All Pilot Numbers', 'qr-project' ); ?></option>
+                <?php foreach ( $pilot_options as $p_num ) : ?>
+                    <option value="<?php echo esc_attr( $p_num ); ?>" <?php selected( $pilot_number, $p_num ); ?>><?php echo esc_html( $p_num ); ?></option>
+                <?php endforeach; ?>
+            </select>
+
+            <select name="duration_filter" style="height:36px;">
+                <option value="" <?php selected( $duration_filter, '' ); ?>><?php _e( 'Any Duration', 'qr-project' ); ?></option>
+                <option value="connected" <?php selected( $duration_filter, 'connected' ); ?>><?php _e( 'Talked (> 0s)', 'qr-project' ); ?></option>
+                <option value="zero" <?php selected( $duration_filter, 'zero' ); ?>><?php _e( 'Unanswered (0s)', 'qr-project' ); ?></option>
             </select>
 
             <button type="submit" class="button button-primary" style="height:36px;"><?php _e( 'Filter Logs', 'qr-project' ); ?></button>
 
-            <?php if ( ! empty( $search ) || ! empty( $status ) ) : ?>
+            <a href="<?php echo esc_url( $export_url ); ?>" class="button button-secondary" style="height:36px; line-height:34px; background:#198754; border-color:#198754; color:#fff; font-weight:600;">
+                📥 <?php _e( 'Download CSV', 'qr-project' ); ?>
+            </a>
+
+            <?php if ( $has_active_filters ) : ?>
                 <a href="<?php echo esc_url( admin_url( 'admin.php?page=qr-project-call-logs' ) ); ?>" class="button" style="height:36px; line-height:34px;"><?php _e( 'Clear Filters', 'qr-project' ); ?></a>
             <?php endif; ?>
         </form>
@@ -279,6 +342,11 @@ $api_token     = QR_Project_Telephony_API::get_api_token();
                                 case 'completed':
                                     $badge_color = '#004085';
                                     $badge_bg    = '#cce5ff';
+                                    break;
+                                case 'busy':
+                                case 'no-answer':
+                                    $badge_color = '#856404';
+                                    $badge_bg    = '#ffe8cc';
                                     break;
                                 case 'failed':
                                     $badge_color = '#721c24';

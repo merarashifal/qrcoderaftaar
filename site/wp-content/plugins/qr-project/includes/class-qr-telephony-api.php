@@ -52,6 +52,27 @@ class QR_Project_Telephony_API {
             },
             'permission_callback' => '__return_true',
         ) );
+
+        // 3. Exotel Programmable Connect (Dynamic URL): GET /wp-json/qr-telephony/v1/exotel-connect
+        register_rest_route( self::REST_NAMESPACE, '/exotel-connect', array(
+            'methods'             => array( 'GET', 'POST' ),
+            'callback'            => array( $this, 'rest_exotel_connect' ),
+            'permission_callback' => array( $this, 'authenticate_telephony_request' ),
+        ) );
+
+        // 4. Exotel Dial Passthru / Call Complete: GET & POST /wp-json/qr-telephony/v1/exotel-complete
+        register_rest_route( self::REST_NAMESPACE, '/exotel-complete', array(
+            'methods'             => array( 'GET', 'POST' ),
+            'callback'            => array( $this, 'rest_exotel_complete' ),
+            'permission_callback' => array( $this, 'authenticate_telephony_request' ),
+        ) );
+
+        // 5. Admin Filtered Call Logs Export (CSV or JSON): GET /wp-json/qr-telephony/v1/export-logs
+        register_rest_route( self::REST_NAMESPACE, '/export-logs', array(
+            'methods'             => 'GET',
+            'callback'            => array( $this, 'rest_export_logs' ),
+            'permission_callback' => array( $this, 'authenticate_telephony_request' ),
+        ) );
     }
 
     /**
@@ -512,5 +533,161 @@ class QR_Project_Telephony_API {
             wp_send_json_error( array( 'message' => $res->get_error_message() ) );
         }
         wp_send_json_success( $res );
+    }
+
+    /**
+     * REST Handler: Exotel Programmable Connect (Dynamic URL)
+     * Expects Exotel GET params (digits, From/CallFrom, To/CallTo, CallSid, etc.)
+     * Returns Exotel Connect Applet JSON schema with E.164 destination number.
+     */
+    public function rest_exotel_connect( WP_REST_Request $request ) {
+        $params = $request->get_params();
+
+        // Exotel passes Gather/IVR input in `digits` wrapped in double quotes (e.g. "12345")
+        $raw_digits = '';
+        if ( ! empty( $params['digits'] ) ) {
+            $raw_digits = $params['digits'];
+        } elseif ( ! empty( $params['extension'] ) ) {
+            $raw_digits = $params['extension'];
+        }
+        $extension = sanitize_text_field( trim( (string) $raw_digits, "\"' \t\n\r" ) );
+
+        $calling_party_number = '';
+        foreach ( array( 'From', 'CallFrom', 'calling_party_number', 'caller_number' ) as $key ) {
+            if ( ! empty( $params[ $key ] ) ) {
+                $calling_party_number = sanitize_text_field( trim( (string) $params[ $key ] ) );
+                break;
+            }
+        }
+
+        // Only filter by pilot_number if explicitly provided; Exotel `To` format may differ from stored pilot format
+        $pilot_number = ! empty( $params['pilot_number'] ) ? sanitize_text_field( trim( (string) $params['pilot_number'] ) ) : '';
+
+        $result = self::lookup_extension( $extension, $pilot_number, $calling_party_number );
+
+        if ( is_wp_error( $result ) ) {
+            $status_code = ( $result->get_error_code() === 'extension_not_found' ) ? 404 : 400;
+            return new WP_REST_Response( array(
+                'success' => false,
+                'code'    => $result->get_error_code(),
+                'message' => $result->get_error_message(),
+            ), $status_code );
+        }
+
+        $owner_number = QR_Project_Call_Transactions::clean_phone_number( $result['qr_owner_number'] );
+        if ( empty( $owner_number ) ) {
+            return new WP_REST_Response( array(
+                'success' => false,
+                'code'    => 'invalid_destination',
+                'message' => __( 'QR owner destination number is missing or invalid.', 'qr-project' ),
+            ), 400 );
+        }
+
+        // Ensure E.164 leading '+'
+        if ( substr( $owner_number, 0, 1 ) !== '+' ) {
+            $owner_number = '+' . ltrim( $owner_number, '0' );
+        }
+
+        $passthru_url = add_query_arg(
+            array(
+                'transaction_id' => $result['transaction_id'],
+                'token'          => self::get_api_token(),
+            ),
+            rest_url( self::REST_NAMESPACE . '/exotel-complete' )
+        );
+
+        return new WP_REST_Response( array(
+            'fetch_after_attempt'       => false,
+            'destination'               => array(
+                'numbers' => array( $owner_number ),
+            ),
+            'record'                    => true,
+            'recording_channels'        => 'dual',
+            'max_ringing_duration'      => 45,
+            'max_conversation_duration' => 120, // 2 minutes max call duration
+            'music_on_hold'             => array(
+                'type' => 'operator_tone',
+            ),
+            'dial_passthru_event_url'   => $passthru_url,
+        ), 200 );
+    }
+
+    /**
+     * REST Handler: Exotel Dial Passthru / Call Complete Webhook
+     * Receives dial end events from Exotel and updates call_transactions.
+     */
+    public function rest_exotel_complete( WP_REST_Request $request ) {
+        $params = $request->get_params();
+
+        // Ignore dial-start events if Exotel sends EventType=dial_start, or process only when status/duration present
+        $transaction_id = ! empty( $params['transaction_id'] ) ? sanitize_text_field( trim( (string) $params['transaction_id'] ) ) : '';
+
+        $calling_party_number = '';
+        foreach ( array( 'From', 'CallFrom', 'calling_party_number', 'caller_number' ) as $key ) {
+            if ( ! empty( $params[ $key ] ) ) {
+                $calling_party_number = sanitize_text_field( trim( (string) $params[ $key ] ) );
+                break;
+            }
+        }
+
+        $status = '';
+        foreach ( array( 'DialCallStatus', 'Status', 'CallStatus', 'status' ) as $key ) {
+            if ( ! empty( $params[ $key ] ) ) {
+                $status = sanitize_text_field( trim( (string) $params[ $key ] ) );
+                break;
+            }
+        }
+
+        $call_duration = null;
+        foreach ( array( 'DialCallDuration', 'ConversationDuration', 'CallDuration', 'call_duration', 'duration' ) as $key ) {
+            if ( isset( $params[ $key ] ) && $params[ $key ] !== '' ) {
+                $call_duration = intval( $params[ $key ] );
+                break;
+            }
+        }
+
+        $result = self::process_call_complete( $transaction_id, $calling_party_number, $status, $call_duration );
+
+        if ( is_wp_error( $result ) ) {
+            $status_code = ( $result->get_error_code() === 'transaction_not_found' ) ? 404 : 400;
+            return new WP_REST_Response( array(
+                'success' => false,
+                'code'    => $result->get_error_code(),
+                'message' => $result->get_error_message(),
+            ), $status_code );
+        }
+
+        return new WP_REST_Response( $result, 200 );
+    }
+
+    /**
+     * REST Handler: Token-authenticated filtered Call Logs Export (CSV or JSON) for Admin/cURL.
+     */
+    public function rest_export_logs( WP_REST_Request $request ) {
+        $params = $request->get_params();
+
+        $filters = array(
+            'search'          => isset( $params['s'] ) ? sanitize_text_field( trim( (string) $params['s'] ) ) : ( isset( $params['search'] ) ? sanitize_text_field( trim( (string) $params['search'] ) ) : '' ),
+            'status'          => isset( $params['status'] ) ? sanitize_text_field( trim( (string) $params['status'] ) ) : '',
+            'date_from'       => isset( $params['date_from'] ) ? sanitize_text_field( trim( (string) $params['date_from'] ) ) : '',
+            'date_to'         => isset( $params['date_to'] ) ? sanitize_text_field( trim( (string) $params['date_to'] ) ) : '',
+            'contact_type'    => isset( $params['contact_type'] ) ? sanitize_text_field( trim( (string) $params['contact_type'] ) ) : '',
+            'pilot_number'    => isset( $params['pilot_number'] ) ? sanitize_text_field( trim( (string) $params['pilot_number'] ) ) : '',
+            'duration_filter' => isset( $params['duration_filter'] ) ? sanitize_text_field( trim( (string) $params['duration_filter'] ) ) : '',
+        );
+
+        $format = isset( $params['format'] ) ? strtolower( sanitize_text_field( trim( (string) $params['format'] ) ) ) : 'csv';
+        $rows   = QR_Project_Call_Transactions::get_transactions( $filters, '', 0, 0 );
+
+        if ( $format === 'json' ) {
+            return new WP_REST_Response( array(
+                'success' => true,
+                'count'   => count( $rows ),
+                'filters' => $filters,
+                'logs'    => $rows,
+            ), 200 );
+        }
+
+        QR_Project_Call_Transactions::stream_csv_rows( $rows );
     }
 }
