@@ -187,13 +187,13 @@ $api_token     = QR_Project_Telephony_API::get_api_token();
     </div>
 
     <!-- Filter & Search Bar -->
-    <div class="tablenav top" style="margin-bottom:15px; background:#fff; padding:12px 15px; border:1px solid #e2e8f0; border-radius:8px;">
-        <form method="get" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>" style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+    <div class="tablenav top" style="margin-bottom:18px; background:#fff; padding:12px 15px; border:1px solid #e2e8f0; border-radius:8px; height:auto; overflow:visible;">
+        <form method="get" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
             <input type="hidden" name="page" value="qr-project-call-logs">
 
-            <input type="search" name="s" value="<?php echo esc_attr( $search ); ?>" placeholder="Search Transaction ID, QR, Ext, Number..." style="min-width:240px; height:36px;">
+            <input type="search" name="s" value="<?php echo esc_attr( $search ); ?>" placeholder="Search Transaction ID, QR, Ext, Number..." style="min-width:210px; height:34px;">
 
-            <select name="status_filter" style="height:36px;">
+            <select name="status_filter" style="height:34px;">
                 <option value="all" <?php selected( $status, '' ); ?>><?php _e( 'All Statuses', 'qr-project' ); ?></option>
                 <option value="initiated" <?php selected( $status, 'initiated' ); ?>><?php _e( 'Initiated', 'qr-project' ); ?></option>
                 <option value="ringing" <?php selected( $status, 'ringing' ); ?>><?php _e( 'Ringing', 'qr-project' ); ?></option>
@@ -204,54 +204,54 @@ $api_token     = QR_Project_Telephony_API::get_api_token();
                 <option value="failed" <?php selected( $status, 'failed' ); ?>><?php _e( 'Failed / Cancelled', 'qr-project' ); ?></option>
             </select>
 
-            <input type="date" name="date_from" value="<?php echo esc_attr( $date_from ); ?>" title="<?php esc_attr_e( 'From Date', 'qr-project' ); ?>" style="height:36px;">
-            <input type="date" name="date_to" value="<?php echo esc_attr( $date_to ); ?>" title="<?php esc_attr_e( 'To Date', 'qr-project' ); ?>" style="height:36px;">
+            <input type="date" name="date_from" value="<?php echo esc_attr( $date_from ); ?>" title="<?php esc_attr_e( 'From Date', 'qr-project' ); ?>" style="height:34px;">
+            <input type="date" name="date_to" value="<?php echo esc_attr( $date_to ); ?>" title="<?php esc_attr_e( 'To Date', 'qr-project' ); ?>" style="height:34px;">
 
-            <select name="contact_type" style="height:36px;">
+            <select name="contact_type" style="height:34px;">
                 <option value="" <?php selected( $contact_type, '' ); ?>><?php _e( 'All Contacts', 'qr-project' ); ?></option>
                 <option value="primary" <?php selected( $contact_type, 'primary' ); ?>><?php _e( 'Primary Contact', 'qr-project' ); ?></option>
                 <option value="alternate" <?php selected( $contact_type, 'alternate' ); ?>><?php _e( 'Alternate Contact', 'qr-project' ); ?></option>
             </select>
 
-            <select name="pilot_number" style="height:36px;">
+            <select name="pilot_number" style="height:34px;">
                 <option value="all" <?php selected( $pilot_number, '' ); ?>><?php _e( 'All Pilot Numbers', 'qr-project' ); ?></option>
                 <?php foreach ( $pilot_options as $p_num ) : ?>
                     <option value="<?php echo esc_attr( $p_num ); ?>" <?php selected( $pilot_number, $p_num ); ?>><?php echo esc_html( $p_num ); ?></option>
                 <?php endforeach; ?>
             </select>
 
-            <select name="duration_filter" style="height:36px;">
+            <select name="duration_filter" style="height:34px;">
                 <option value="" <?php selected( $duration_filter, '' ); ?>><?php _e( 'Any Duration', 'qr-project' ); ?></option>
                 <option value="connected" <?php selected( $duration_filter, 'connected' ); ?>><?php _e( 'Talked (> 0s)', 'qr-project' ); ?></option>
                 <option value="zero" <?php selected( $duration_filter, 'zero' ); ?>><?php _e( 'Unanswered (0s)', 'qr-project' ); ?></option>
             </select>
 
-            <button type="submit" class="button button-primary" style="height:36px;"><?php _e( 'Filter Logs', 'qr-project' ); ?></button>
+            <button type="submit" class="button button-primary" style="height:34px;"><?php _e( 'Filter Logs', 'qr-project' ); ?></button>
 
-            <a href="<?php echo esc_url( $export_url ); ?>" class="button button-secondary" style="height:36px; line-height:34px; background:#198754; border-color:#198754; color:#fff; font-weight:600;">
+            <a href="<?php echo esc_url( $export_url ); ?>" class="button" style="height:34px; display:inline-flex; align-items:center; gap:5px; background:#198754; border-color:#198754; color:#fff; font-weight:600; text-decoration:none;">
                 📥 <?php _e( 'Download CSV', 'qr-project' ); ?>
             </a>
 
             <?php if ( $has_active_filters ) : ?>
-                <a href="<?php echo esc_url( admin_url( 'admin.php?page=qr-project-call-logs' ) ); ?>" class="button" style="height:36px; line-height:34px;"><?php _e( 'Clear Filters', 'qr-project' ); ?></a>
+                <a href="<?php echo esc_url( admin_url( 'admin.php?page=qr-project-call-logs' ) ); ?>" class="button" style="height:34px; display:inline-flex; align-items:center;"><?php _e( 'Clear Filters', 'qr-project' ); ?></a>
             <?php endif; ?>
         </form>
     </div>
 
     <!-- Transactions Data Table -->
-    <table class="wp-list-table widefat fixed striped table-view-list">
+    <div style="overflow-x:auto; background:#fff; border:1px solid #c3c4c7; border-radius:6px;">
+    <table class="wp-list-table widefat striped table-view-list" style="border:none; table-layout:auto;">
         <thead>
             <tr>
-                <th scope="col" style="width:170px;"><?php _e( 'Transaction ID', 'qr-project' ); ?></th>
-                <th scope="col" style="width:145px;"><?php _e( 'Date & Time', 'qr-project' ); ?></th>
-                <th scope="col" style="width:130px;"><?php _e( 'QR Code', 'qr-project' ); ?></th>
-                <th scope="col" style="width:140px;"><?php _e( 'Owner Number', 'qr-project' ); ?></th>
-                <th scope="col" style="width:90px; text-align:center;"><?php _e( 'Extension', 'qr-project' ); ?></th>
-                <th scope="col" style="width:140px;"><?php _e( 'Pilot Number', 'qr-project' ); ?></th>
-                <th scope="col" style="width:160px;"><?php _e( 'Dial String', 'qr-project' ); ?></th>
-                <th scope="col" style="width:130px;"><?php _e( 'Calling Party', 'qr-project' ); ?></th>
-                <th scope="col" style="width:100px; text-align:center;"><?php _e( 'Status', 'qr-project' ); ?></th>
-                <th scope="col" style="width:80px; text-align:center;"><?php _e( 'Duration', 'qr-project' ); ?></th>
+                <th scope="col"><?php _e( 'Transaction ID', 'qr-project' ); ?></th>
+                <th scope="col"><?php _e( 'Date & Time', 'qr-project' ); ?></th>
+                <th scope="col"><?php _e( 'QR Code', 'qr-project' ); ?></th>
+                <th scope="col"><?php _e( 'Owner Number', 'qr-project' ); ?></th>
+                <th scope="col" style="text-align:center;"><?php _e( 'Ext', 'qr-project' ); ?></th>
+                <th scope="col"><?php _e( 'Dial String', 'qr-project' ); ?></th>
+                <th scope="col"><?php _e( 'Calling Party', 'qr-project' ); ?></th>
+                <th scope="col" style="text-align:center;"><?php _e( 'Status', 'qr-project' ); ?></th>
+                <th scope="col" style="text-align:center;"><?php _e( 'Duration', 'qr-project' ); ?></th>
             </tr>
         </thead>
         <tbody>
@@ -291,13 +291,6 @@ $api_token     = QR_Project_Telephony_API::get_api_token();
                         <td style="text-align:center;">
                             <span style="display:inline-block; background:#0d6efd; color:#fff; font-family:monospace; font-size:13px; font-weight:700; padding:3px 8px; border-radius:5px; letter-spacing:1px;">
                                 <?php echo esc_html( $t->extension ); ?>
-                            </span>
-                        </td>
-
-                        <!-- Pilot Gateway Number -->
-                        <td>
-                            <span style="font-family:monospace; font-size:13px; color:#212529;">
-                                <?php echo esc_html( $t->pilot_number ); ?>
                             </span>
                         </td>
 
@@ -369,7 +362,7 @@ $api_token     = QR_Project_Telephony_API::get_api_token();
                 <?php endforeach; ?>
             <?php else : ?>
                 <tr>
-                    <td colspan="10" style="text-align:center; padding:35px 20px;">
+                    <td colspan="9" style="text-align:center; padding:35px 20px;">
                         <div style="font-size:15px; color:#6c757d; font-weight:600; margin-bottom:6px;">No Call Activity Found</div>
                         <div style="font-size:13px; color:#adb5bd;">Call transactions will appear here in real time as soon as a scanner taps to call an active QR code item.</div>
                     </td>
@@ -377,6 +370,7 @@ $api_token     = QR_Project_Telephony_API::get_api_token();
             <?php endif; ?>
         </tbody>
     </table>
+    </div>
 
     <!-- Pagination -->
     <?php if ( $total_pages > 1 ) : ?>
