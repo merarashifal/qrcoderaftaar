@@ -619,8 +619,24 @@ class QR_Project_Telephony_API {
     public function rest_exotel_complete( WP_REST_Request $request ) {
         $params = $request->get_params();
 
-        // Ignore dial-start events if Exotel sends EventType=dial_start, or process only when status/duration present
+        // Store latest webhook payload for troubleshooting if needed
+        update_option( 'qr_last_exotel_complete_payload', array(
+            'received_at' => current_time( 'mysql' ),
+            'params'      => $params,
+        ), false );
+
+        // 1. Resolve transaction_id directly or via Gather digits/extension (for Flow Passthru applet)
         $transaction_id = ! empty( $params['transaction_id'] ) ? sanitize_text_field( trim( (string) $params['transaction_id'] ) ) : '';
+        if ( empty( $transaction_id ) ) {
+            $raw_digits = ! empty( $params['digits'] ) ? $params['digits'] : ( ! empty( $params['extension'] ) ? $params['extension'] : '' );
+            $ext        = sanitize_text_field( trim( (string) $raw_digits, "\"' \t\n\r" ) );
+            if ( ! empty( $ext ) ) {
+                $lookup = self::lookup_extension( $ext );
+                if ( ! is_wp_error( $lookup ) && ! empty( $lookup['transaction_id'] ) ) {
+                    $transaction_id = $lookup['transaction_id'];
+                }
+            }
+        }
 
         $calling_party_number = '';
         foreach ( array( 'From', 'CallFrom', 'calling_party_number', 'caller_number' ) as $key ) {
@@ -630,20 +646,34 @@ class QR_Project_Telephony_API {
             }
         }
 
+        $call_duration = null;
+        foreach ( array( 'ConversationDuration', 'DialCallDuration', 'CallDuration', 'call_duration', 'duration' ) as $key ) {
+            if ( isset( $params[ $key ] ) && $params[ $key ] !== '' ) {
+                $call_duration = intval( $params[ $key ] );
+                break;
+            }
+        }
+        // Fallback: Exotel nested Legs[0][OnCallDuration]
+        if ( $call_duration === null && ! empty( $params['Legs'] ) && is_array( $params['Legs'] ) ) {
+            foreach ( $params['Legs'] as $leg ) {
+                if ( isset( $leg['OnCallDuration'] ) && $leg['OnCallDuration'] !== '' ) {
+                    $call_duration = intval( $leg['OnCallDuration'] );
+                    break;
+                }
+            }
+        }
+
         $status = '';
-        foreach ( array( 'DialCallStatus', 'Status', 'CallStatus', 'status' ) as $key ) {
+        foreach ( array( 'DialCallStatus', 'CallStatus', 'Status', 'status' ) as $key ) {
             if ( ! empty( $params[ $key ] ) ) {
                 $status = sanitize_text_field( trim( (string) $params[ $key ] ) );
                 break;
             }
         }
 
-        $call_duration = null;
-        foreach ( array( 'DialCallDuration', 'ConversationDuration', 'CallDuration', 'call_duration', 'duration' ) as $key ) {
-            if ( isset( $params[ $key ] ) && $params[ $key ] !== '' ) {
-                $call_duration = intval( $params[ $key ] );
-                break;
-            }
+        // Exotel dial_passthru_event_url sends Status=free on dial events; only mark completed if duration > 0, otherwise keep current status
+        if ( strtolower( $status ) === 'free' ) {
+            $status = ( $call_duration !== null && $call_duration > 0 ) ? 'completed' : '';
         }
 
         $result = self::process_call_complete( $transaction_id, $calling_party_number, $status, $call_duration );
